@@ -241,12 +241,13 @@
     return view;
   }
 
-  function drawMap(ctx, s, x, y, info) {
+  function drawMap(ctx, s, x, y, info, options) {
     const track = info.track;
     const size = MAP_PANEL * s;
     const radius = 14 * s;
     panel(ctx, x, y, size, size, radius);
     const view = trackView(track);
+    const basemap = options.basemap ? TCV.basemap.image(view) : null;
     const pixelsPerWorld = s * view.scale;
     const cx = x + size / 2;
     const cy = y + size / 2;
@@ -258,10 +259,12 @@
     ctx.beginPath();
     ctx.roundRect(x, y, size, size, radius);
     ctx.clip();
+    // The basemap image covers the whole panel square, centred on the same view as the track.
+    if (basemap) ctx.drawImage(basemap, x, y, size, size);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.lineWidth = 3 * s;
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.strokeStyle = basemap ? 'rgba(255,255,255,0.6)' : 'rgba(255,255,255,0.28)';
     ctx.beginPath();
     track.forEach((p, i) => {
       const [px, py] = toCanvas(p.lat, p.lon);
@@ -308,6 +311,15 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('N', x + size - 16 * s, y + 16 * s);
+    if (options.basemap) {
+      // OpenStreetMap's ODbL and OpenFreeMap's terms require attribution, also in exported video.
+      const barH = 15 * s;
+      ctx.fillStyle = 'rgba(8,8,10,0.6)';
+      ctx.fillRect(x, y + size - barH, size, barH);
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.font = `500 ${8.5 * s}px ${FONT}`;
+      ctx.fillText(TCV.basemap.ATTRIBUTION, cx, y + size - barH / 2, size - 8 * s);
+    }
     ctx.restore();
   }
 
@@ -350,10 +362,10 @@
     for (const p of panels) {
       if (p.id === 'time') drawTime(ctx, p.k, p.x, p.y, info);
       else if (p.id === 'hud') drawHud(ctx, p.k, p.x, p.y, info, options);
-      else if (p.id === 'map') drawMap(ctx, p.k, p.x, p.y, info);
+      else if (p.id === 'map') drawMap(ctx, p.k, p.x, p.y, info, options);
     }
     ctx.restore();
   }
 
-  TCV.overlay = { draw, layoutPanels, baseScale, speedValue, GEARS, AUTOPILOT };
+  TCV.overlay = { draw, layoutPanels, baseScale, speedValue, trackView, GEARS, AUTOPILOT };
 })();

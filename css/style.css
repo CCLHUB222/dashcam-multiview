@@ -194,6 +194,10 @@ svg .fill { fill: currentColor; stroke: none; }
 .toggle input:checked + i { background: var(--accent); }
 .toggle input:checked + i::after { transform: translateX(14px); background: #fff; }
 .row-setting { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; }
+.sub-toggle span { padding-left: 12px; }
+.map-status { margin: 0; padding-left: 12px; font-size: 11px; color: var(--dim); }
+.map-status:empty { display: none; }
+.map-status.error { color: #ff6b6b; }
 .btn-block { width: 100%; margin-top: 12px; }
 .hint { margin: 10px 0 0; font-size: 11px; line-height: 1.5; color: var(--dim); }
 .slider-setting { display: grid; grid-template-columns: auto 1fr 40px; align-items: center; gap: 10px; padding-top: 10px; }

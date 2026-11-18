@@ -13,6 +13,8 @@
     showHud: true,
     showMap: true,
     showLabels: true,
+    // Online basemap is opt-in: it sends the approximate location to the tile server.
+    showOnlineMap: false,
     rate: 1,
     overlayScale: 1.3,
     uiScale: 1.15,
@@ -33,6 +35,7 @@
   const PANEL_INTERVAL_MS = 100;
   // Short waits after a jump are normal; only show the hint when loading is noticeably slow.
   const WAITING_HINT_DELAY_MS = 500;
+  const MAP_PREFETCH_TIMEOUT_MS = 20000;
   // qp: constant-quality level; estimateBpp: typical bits per pixel at that level, between parked
   // and moving footage (for size estimates); fallbackBpp: target when only bitrate mode is supported.
   const QUALITY_PRESETS = {
@@ -61,7 +64,8 @@
   };
 
   if (!Array.isArray(state.settings.hiddenCams)) state.settings.hiddenCams = [];
-  // Drop settings saved by removed options (export format, online basemap).
+  // Drop settings saved by removed options (export format, the former Esri basemap). The new basemap
+  // uses its own key so an old "on" choice never turns network access back on by itself.
   for (const key of ['exportFormat', 'showBasemap', 'basemapStyle']) delete state.settings[key];
   // A saved layout may have been removed in a later version.
   if (!TCV.LAYOUTS.some((layout) => layout.id === state.settings.layoutId)) state.settings.layoutId = DEFAULT_SETTINGS.layoutId;
@@ -105,6 +109,7 @@
       showMap: s.showMap,
       unit: s.unit,
       overlayScale: s.overlayScale,
+      basemap: s.showMap && s.showOnlineMap,
       panels: (arrangement(false) || {}).panels,
     };
   }
@@ -565,6 +570,10 @@
 
   function updateMapControls(record) {
     $('btnGoogleMaps').disabled = !record || (record.lat === 0 && record.lon === 0);
+    const status = state.settings.showMap && state.settings.showOnlineMap ? TCV.basemap.status() : 'idle';
+    const statusEl = $('mapStatus');
+    statusEl.textContent = status === 'loading' ? t('basemap.loading') : status === 'error' ? t('basemap.offline') : '';
+    statusEl.classList.toggle('error', status === 'error');
   }
 
   function updateTelemetryPanel(now) {
@@ -874,6 +883,12 @@
     $('progressEta').textContent = '';
     const options = renderOptions();
     try {
+      if (options.basemap && session.telemetry && session.telemetry.track.length > 1) {
+        $('progressText').textContent = t('basemap.downloading');
+        const result = await TCV.basemap.prefetch(TCV.overlay.trackView(session.telemetry.track), MAP_PREFETCH_TIMEOUT_MS);
+        // Without tiles the overlay still draws the plain track, so the export goes on.
+        if (result.failed) toast(t('basemap.someFailed', { count: result.failed }));
+      }
       const blob = await TCV.exporter.run({
         session,
         layout: state.layout,

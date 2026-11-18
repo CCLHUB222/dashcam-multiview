@@ -12,6 +12,14 @@ combined view as a single MP4.
 Nothing is installed and nothing is uploaded: open `index.html` in Chrome or Edge and all
 decoding, compositing and encoding happens on your own computer.
 
+## Why this project exists
+
+Tesla dashcam videos have **no timestamp burned into the picture**. The recording time only
+lives in the file names, so once a clip is trimmed, shared or played on its own, there is no way
+to tell from the video when something happened. Dashcam Multiview stamps the real recording time
+(and, when available, speed and other driving data) onto the video, and combines all the cameras
+into one shareable file.
+
 <!-- Screenshot: add docs/screenshot.png and uncomment the line below. Use footage without personal locations. -->
 <!-- ![Dashcam Multiview screenshot](docs/screenshot.png) -->
 
@@ -24,11 +32,14 @@ decoding, compositing and encoding happens on your own computer.
 - **Choose which cameras to load.** Cameras that are switched off are not decoded at all.
 - **Overlays**: recording date and time with GPS coordinates, a driving HUD and a GPS track
   map. Overlays appear in the preview and in the exported video.
+- **Optional map background** for the GPS track, drawn from free
+  [OpenFreeMap](https://openfreemap.org/) vector tiles (OpenStreetMap data). It is off by
+  default because it needs the internet.
 - **MP4 export** with hardware H.264 encoding (WebCodecs), constant-quality presets, a custom
   range and resolution, and streaming straight to disk for long clips.
 - **English and Traditional Chinese** interface, chosen from the browser language and
   switchable in the sidebar.
-- **Completely offline.** No servers, no tracking, no third-party libraries.
+- **Offline by default.** No servers, no tracking, no third-party libraries.
 
 ## Requirements
 
@@ -82,9 +93,11 @@ decoding, compositing and encoding happens on your own computer.
 ## Privacy
 
 - Videos are read directly from your disk by the browser and never leave your computer.
-- The app makes no network requests. The only exception is the optional
-  **Open current position in Google Maps** button, which opens Google Maps in a new tab when you
-  click it.
+- By default the app makes no network requests. Two optional features go online, and only
+  when you turn them on:
+  - **Map background** downloads map tiles from OpenFreeMap, so their server can tell roughly
+    where the clip was recorded. If it is offline, only the track is drawn.
+  - **Open current position in Google Maps** opens Google Maps in a new tab when you click it.
 - Settings (layout, overlays, language) are stored in the browser's local storage only.
 - Dashcam footage contains locations and other personal data. The included `.gitignore`
   keeps video files and Tesla event files out of git; double-check before sharing exports.
@@ -100,6 +113,7 @@ js/mp4.js         MP4 parsing (sample tables)
 js/sei.js         Tesla SEI vehicle-data decoding (protobuf)
 js/sessions.js    Import, clip grouping, time and data lookups
 js/layouts.js     Layouts
+js/basemap.js     Optional map background (OpenFreeMap vector tiles, own decoder and renderer)
 js/overlay.js     Time / HUD / GPS track overlays
 js/renderer.js    Compositing for preview and export
 js/player.js      Synchronised multi-camera playback

@@ -135,6 +135,8 @@
         <label class="toggle"><span data-i18n="toggle.time">錄影時間</span><input type="checkbox" data-setting="showTime"><i></i></label>
         <label class="toggle"><span data-i18n="toggle.hud">行車儀表</span><input type="checkbox" data-setting="showHud"><i></i></label>
         <label class="toggle"><span data-i18n="toggle.map">GPS 軌跡</span><input type="checkbox" data-setting="showMap"><i></i></label>
+        <label class="toggle sub-toggle" data-i18n-title="basemap.privacy" title="開啟後會從 OpenFreeMap 下載地圖，地圖伺服器會得知大概位置"><span data-i18n="toggle.basemap">地圖底圖（需連網）</span><input type="checkbox" data-setting="showOnlineMap"><i></i></label>
+        <p class="map-status" id="mapStatus"></p>
         <label class="toggle"><span data-i18n="toggle.labels">鏡頭名稱</span><input type="checkbox" data-setting="showLabels"><i></i></label>
         <div class="slider-setting">
           <span data-i18n="setting.overlayScale">畫面文字大小</span>
@@ -242,6 +244,7 @@
   <script src="js/sei.js"></script>
   <script src="js/sessions.js"></script>
   <script src="js/layouts.js"></script>
+  <script src="js/basemap.js"></script>
   <script src="js/overlay.js"></script>
   <script src="js/renderer.js"></script>
   <script src="js/player.js"></script>

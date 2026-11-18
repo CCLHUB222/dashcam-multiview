@@ -14,6 +14,17 @@ and names follow the protobuf schema Tesla publishes in
 files from that repository are included here; the decoder was written independently from the
 published format so the app can read the files. That repository does not state a license.
 
+## Map data (optional map background)
+
+When the user turns on the map background, `js/basemap.js` downloads vector tiles from
+[OpenFreeMap](https://openfreemap.org/) (no API key, commercial use allowed). The tiles follow the
+[OpenMapTiles](https://openmaptiles.org/) schema and contain data from
+[OpenStreetMap](https://www.openstreetmap.org/copyright), available under the
+[Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/). The attribution
+"© OpenMapTiles © OpenStreetMap" is drawn on the map in the preview and in every exported
+video, as the providers require. The tile decoder and renderer were written for this project;
+no OpenFreeMap or MapLibre code is included.
+
 ## Google Maps link
 
 The "Open current position in Google Maps" button opens a regular `google.com/maps` URL in a
