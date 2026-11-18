@@ -1,0 +1,19 @@
+# Dashcam footage and Tesla event metadata contain location and personal data; never commit them.
+*.mp4
+*.mov
+*.mkv
+event.json
+thumb.png
+TeslaCam/
+SavedClips/
+SentryClips/
+RecentClips/
+20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]_*/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log

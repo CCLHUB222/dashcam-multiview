@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashcam Multiview</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name" data-i18n="app.title">Dashcam Multiview</span>
+        <span class="brand-sub" data-i18n="app.subtitle">行車紀錄整合輸出</span>
+      </div>
+      <div class="topbar-title" id="sessionTitle"></div>
+      <div class="topbar-actions">
+        <button class="btn" id="btnImportFolder" type="button">
+          <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span data-i18n="btn.importFolder">匯入資料夾</span>
+        </button>
+        <button class="btn" id="btnImportFiles" type="button">
+          <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+          <span data-i18n="btn.importFiles">匯入檔案</span>
+        </button>
+        <button class="btn btn-primary" id="btnExport" type="button" disabled>
+          <svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+          <span data-i18n="btn.export">輸出影片</span>
+        </button>
+      </div>
+      <input type="file" id="inputFolder" webkitdirectory multiple hidden>
+      <input type="file" id="inputFiles" accept=".mp4,.json,.png,video/mp4" multiple hidden>
+    </header>
+
+    <aside class="sidebar sidebar-left">
+      <div class="panel-head">
+        <span data-i18n="sessions.title">片段</span>
+        <span class="panel-count" id="sessionCount"></span>
+      </div>
+      <div class="session-list" id="sessionList">
+        <p class="empty-note" data-i18n="sessions.empty">尚未匯入任何片段</p>
+      </div>
+    </aside>
+
+    <main class="stage">
+      <div class="viewer" id="viewer">
+        <div class="preview-stage" id="previewStage" hidden>
+          <div class="video-layer" id="videoLayer"></div>
+          <canvas id="preview" class="preview"></canvas>
+        </div>
+        <div class="dropzone" id="dropzone">
+          <div class="dropzone-inner">
+            <div class="dropzone-icon">
+              <svg viewBox="0 0 24 24"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            </div>
+            <h2 data-i18n="empty.title">選擇 TeslaCam 資料夾或影片</h2>
+            <p data-i18n-html="empty.body">從 USB 隨身碟開啟 <code>TeslaCam</code> → <code>SavedClips</code>、<code>SentryClips</code> 或 <code>RecentClips</code>，<br>按下方按鈕選擇整個資料夾即可，所有處理都在本機完成，不需網路。</p>
+            <div class="dropzone-actions">
+              <button class="btn btn-primary" id="btnEmptyFolder" type="button" data-i18n="empty.chooseFolder">選擇資料夾</button>
+              <button class="btn" id="btnEmptyFiles" type="button" data-i18n="empty.chooseFiles">選擇檔案</button>
+            </div>
+          </div>
+        </div>
+        <div class="buffer-hint" id="bufferHint" hidden>
+          <div class="spinner"></div>
+          <span data-i18n="hint.buffering">載入中</span>
+        </div>
+        <div class="loading" id="loading" hidden>
+          <div class="spinner"></div>
+          <span id="loadingText" data-i18n="loading.default">處理中…</span>
+        </div>
+      </div>
+
+      <div class="transport">
+        <div class="transport-group">
+          <button class="icon-btn" id="btnBack" type="button" data-i18n-title="title.back" title="倒退 5 秒（←）">
+            <svg viewBox="0 0 24 24"><path d="M11 7 6 12l5 5"/><path d="M18 7l-5 5 5 5"/></svg>
+          </button>
+          <button class="icon-btn icon-btn-lg" id="btnPlay" type="button" data-i18n-title="title.play" title="播放／暫停（空白鍵）">
+            <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" class="fill"/></svg>
+            <svg class="i-pause" viewBox="0 0 24 24"><path d="M8 5h3v14H8zM13 5h3v14h-3z" class="fill"/></svg>
+          </button>
+          <button class="icon-btn" id="btnForward" type="button" data-i18n-title="title.forward" title="快轉 5 秒（→）">
+            <svg viewBox="0 0 24 24"><path d="m13 7 5 5-5 5"/><path d="m6 7 5 5-5 5"/></svg>
+          </button>
+        </div>
+        <div class="clock">
+          <span class="clock-real" id="clockReal">--:--:--</span>
+          <span class="clock-elapsed" id="clockElapsed">00:00 / 00:00</span>
+        </div>
+        <div class="transport-group transport-right">
+          <div class="seg" id="rateGroup" role="group" data-i18n-aria-label="aria.rate" aria-label="播放速度">
+            <button type="button" data-rate="0.5">0.5×</button>
+            <button type="button" data-rate="1">1×</button>
+            <button type="button" data-rate="2">2×</button>
+            <button type="button" data-rate="4">4×</button>
+          </div>
+          <div class="divider"></div>
+          <button class="btn btn-sm" id="btnIn" type="button" data-i18n="btn.in" data-i18n-title="title.in" title="把目前位置設為起始時間（I）">起始時間</button>
+          <button class="btn btn-sm" id="btnOut" type="button" data-i18n="btn.out" data-i18n-title="title.out" title="把目前位置設為結束時間（O）">結束時間</button>
+          <button class="btn btn-sm btn-ghost" id="btnClearRange" type="button" data-i18n="btn.clear" data-i18n-title="title.clear" title="清除範圍">清除</button>
+        </div>
+      </div>
+
+      <div class="timeline-wrap">
+        <canvas id="timeline" class="timeline"></canvas>
+        <div class="timeline-legend">
+          <span><i class="lg lg-speed"></i><span data-i18n="legend.speed">車速</span></span>
+          <span><i class="lg lg-brake"></i><span data-i18n="legend.brake">煞車</span></span>
+          <span><i class="lg lg-blinker"></i><span data-i18n="legend.blinker">方向燈</span></span>
+          <span class="range-text" id="rangeText"></span>
+        </div>
+      </div>
+    </main>
+
+    <aside class="sidebar sidebar-right">
+      <section class="section">
+        <h3 data-i18n="section.mainCam">主鏡頭</h3>
+        <div class="cam-grid" id="camButtons"></div>
+      </section>
+      <section class="section">
+        <h3 data-i18n="section.visibleCams">顯示鏡頭</h3>
+        <div class="cam-grid" id="visibleCamButtons"></div>
+        <p class="hint" data-i18n="hint.visibleCams">關閉的鏡頭不會載入，也不會出現在預覽與輸出影片中。</p>
+      </section>
+      <section class="section">
+        <h3 data-i18n="section.layout">排列方式</h3>
+        <div class="layout-grid" id="layoutButtons"></div>
+        <p class="hint" data-i18n="hint.layout">在預覽畫面上拖曳元件可移動，拖曳右下角藍色把手可縮放。</p>
+        <button type="button" class="btn btn-sm btn-block" id="btnResetArrangement" data-i18n="btn.resetArrangement">重設位置與大小</button>
+      </section>
+      <section class="section">
+        <h3 data-i18n="section.overlay">疊加資訊</h3>
+        <label class="toggle"><span data-i18n="toggle.time">錄影時間</span><input type="checkbox" data-setting="showTime"><i></i></label>
+        <label class="toggle"><span data-i18n="toggle.hud">行車儀表</span><input type="checkbox" data-setting="showHud"><i></i></label>
+        <label class="toggle"><span data-i18n="toggle.map">GPS 軌跡</span><input type="checkbox" data-setting="showMap"><i></i></label>
+        <label class="toggle"><span data-i18n="toggle.labels">鏡頭名稱</span><input type="checkbox" data-setting="showLabels"><i></i></label>
+        <div class="slider-setting">
+          <span data-i18n="setting.overlayScale">畫面文字大小</span>
+          <input type="range" id="overlayScale" min="0.8" max="2" step="0.05">
+          <output id="overlayScaleValue"></output>
+        </div>
+        <div class="row-setting">
+          <span data-i18n="setting.unit">速度單位</span>
+          <div class="seg seg-sm" id="unitGroup">
+            <button type="button" data-unit="kmh">km/h</button>
+            <button type="button" data-unit="mph">mph</button>
+          </div>
+        </div>
+      </section>
+      <section class="section">
+        <h3 data-i18n="section.interface">介面</h3>
+        <div class="slider-setting">
+          <span data-i18n="setting.uiScale">介面文字大小</span>
+          <input type="range" id="uiScale" min="0.9" max="1.4" step="0.05">
+          <output id="uiScaleValue"></output>
+        </div>
+        <div class="row-setting">
+          <span data-i18n="setting.language">語言</span>
+          <div class="seg seg-sm" id="languageGroup">
+            <button type="button" data-language="zh-TW">中文</button>
+            <button type="button" data-language="en">English</button>
+          </div>
+        </div>
+      </section>
+      <section class="section">
+        <h3><span data-i18n="section.telemetry">即時數據</span> <span class="telemetry-status" id="telemetryStatus"></span></h3>
+        <dl class="telemetry" id="telemetryPanel"></dl>
+        <button type="button" class="btn btn-sm btn-block" id="btnGoogleMaps" disabled data-i18n="btn.googleMaps">在 Google 地圖開啟目前位置</button>
+      </section>
+    </aside>
+  </div>
+
+  <dialog class="dialog" id="exportDialog">
+    <form method="dialog" class="dialog-body" id="exportForm">
+      <header class="dialog-head">
+        <h2 data-i18n="export.title">輸出影片</h2>
+        <button class="icon-btn" value="cancel" type="submit" id="btnDialogClose" data-i18n-title="title.close" title="關閉">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="dialog-settings" id="exportSettings">
+        <div class="field">
+          <label data-i18n="export.range">範圍</label>
+          <div class="seg" id="exportRange">
+            <button type="button" data-range="all" data-i18n="export.rangeAll">完整片段</button>
+            <button type="button" data-range="selection" data-i18n="export.rangeSelection">起始 → 結束時間</button>
+          </div>
+          <p class="hint" id="exportRangeText"></p>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="exportResolution" data-i18n="export.resolution">解析度</label>
+            <select id="exportResolution"></select>
+          </div>
+          <div class="field">
+            <label for="exportFps" data-i18n="export.fps">影格率</label>
+            <select id="exportFps">
+              <option value="24">24 fps</option>
+              <option value="30" selected>30 fps</option>
+              <option value="60">60 fps</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="exportQuality" data-i18n="export.quality">品質</label>
+            <select id="exportQuality">
+              <option value="high" data-i18n="quality.high">高</option>
+              <option value="standard" selected data-i18n="quality.standard">標準</option>
+              <option value="compact" data-i18n="quality.compact">省空間</option>
+            </select>
+          </div>
+        </div>
+        <p class="hint" id="exportSummary"></p>
+        <p class="hint" data-i18n="export.note">排列方式、主鏡頭與疊加資訊沿用目前畫面的設定。</p>
+      </div>
+
+      <div class="dialog-progress" id="exportProgress" hidden>
+        <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+        <div class="progress-meta">
+          <span id="progressText" data-i18n="export.preparing">準備中…</span>
+          <span id="progressEta"></span>
+        </div>
+      </div>
+
+      <p class="dialog-message" id="exportMessage" hidden></p>
+
+      <footer class="dialog-foot">
+        <button class="btn btn-ghost" type="button" id="btnExportCancel" data-i18n="btn.cancel">取消</button>
+        <a class="btn" id="btnExportDownload" hidden data-i18n="btn.download">下載影片</a>
+        <button class="btn btn-primary" type="button" id="btnExportStart" data-i18n="btn.startExport">開始輸出</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="js/util.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/mp4.js"></script>
+  <script src="js/sei.js"></script>
+  <script src="js/sessions.js"></script>
+  <script src="js/layouts.js"></script>
+  <script src="js/overlay.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/timeline.js"></script>
+  <script src="js/mp4mux.js"></script>
+  <script src="js/exporter.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
