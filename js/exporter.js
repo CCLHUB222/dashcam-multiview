@@ -4,10 +4,16 @@
   const TCV = window.TCV;
   const U = TCV.util;
 
-  const READ_BATCH_BYTES = 6 * 1024 * 1024;
-  const READ_BATCH_SAMPLES = 48;
-  const MAX_DECODE_QUEUE = 4;
-  const MAX_ENCODE_QUEUE = 6;
+  const READ_BATCH_BYTES = 8 * 1024 * 1024;
+  const READ_BATCH_SAMPLES = 96;
+  const MAX_DECODE_QUEUE = 8;
+  // Decoded frames each camera keeps ready ahead of the frame being composited. Kept small:
+  // hardware decoders have a fixed frame pool and stall when the app holds too many frames.
+  const LOOKAHEAD_FRAMES = 4;
+  const MAX_ENCODE_QUEUE = 8;
+  // Encoded output is written in batches in the background; past the hard cap the loop waits.
+  const WRITE_BATCH_BYTES = 4 * 1024 * 1024;
+  const WRITE_BACKLOG_BYTES = 64 * 1024 * 1024;
   const STALE_FRAME_US = 1.5e6;
   const WAIT_TIMEOUT_MS = 15000;
 
@@ -37,7 +43,9 @@
       this.error = null;
       this.waiters = [];
       this.readCache = null;
+      this.nextRead = null;
       this.flushing = null;
+      this.pumping = false;
     }
 
     start(time) {
@@ -96,20 +104,35 @@
       });
     }
 
-    async readSample(file, info, i) {
-      const offset = info.offsets[i];
-      const cache = this.readCache;
-      if (cache && cache.file === file && offset >= cache.start && offset + info.sizes[i] <= cache.end) {
-        return cache.bytes.subarray(offset - cache.start, offset - cache.start + info.sizes[i]);
-      }
-      // Samples of a single-track file are contiguous, so batch neighbours into one read.
-      let end = offset + info.sizes[i];
-      for (let j = i + 1; j < info.sampleCount && j < i + READ_BATCH_SAMPLES && info.offsets[j] === end && end - offset < READ_BATCH_BYTES; j++) {
+    // Samples of a single-track file are contiguous, so neighbours are batched into one read.
+    planRead(file, info, i) {
+      const start = info.offsets[i];
+      let end = start + info.sizes[i];
+      let j = i + 1;
+      for (; j < info.sampleCount && j < i + READ_BATCH_SAMPLES && info.offsets[j] === end && end - start < READ_BATCH_BYTES; j++) {
         end += info.sizes[j];
       }
-      const bytes = await TCV.mp4.readRange(file, offset, end);
-      this.readCache = { file, start: offset, end, bytes };
-      return bytes.subarray(0, info.sizes[i]);
+      const read = { file, start, end, nextIndex: j, bytes: null, promise: null };
+      read.promise = TCV.mp4.readRange(file, start, end).then((bytes) => {
+        read.bytes = bytes;
+        return read;
+      });
+      // Errors surface when the read is awaited; a prefetch nobody uses must not warn.
+      read.promise.catch(() => {});
+      return read;
+    }
+
+    async readSample(file, info, i) {
+      const offset = info.offsets[i];
+      let cache = this.readCache;
+      if (!(cache && cache.file === file && offset >= cache.start && offset + info.sizes[i] <= cache.end)) {
+        const next = this.nextRead;
+        cache = next && next.file === file && next.start === offset ? await next.promise : await this.planRead(file, info, i).promise;
+        this.readCache = cache;
+        // Read the following batch while this one is being decoded.
+        this.nextRead = cache.nextIndex < info.sampleCount ? this.planRead(file, info, cache.nextIndex) : null;
+      }
+      return cache.bytes.subarray(offset - cache.start, offset - cache.start + info.sizes[i]);
     }
 
     async feedNext() {
@@ -150,18 +173,37 @@
       );
     }
 
+    // Keeps the decoder busy in the background (while the caller composites and encodes)
+    // until LOOKAHEAD_FRAMES decoded frames are waiting. Only one pump runs at a time.
+    pump() {
+      if (this.pumping || this.ended || this.error) return;
+      // Set before the body runs: the body may finish synchronously and clear the flag itself.
+      this.pumping = true;
+      (async () => {
+        try {
+          while (!this.ended && !this.error && this.decoder.state !== 'closed' && this.queue.length < LOOKAHEAD_FRAMES) {
+            if (this.decoder.decodeQueueSize >= MAX_DECODE_QUEUE) await this.wait();
+            else await this.feedNext();
+          }
+        } catch (err) {
+          if (!this.error) this.error = err;
+        } finally {
+          this.pumping = false;
+          this.notify();
+        }
+      })();
+    }
+
     async frameAt(timeUs) {
       for (;;) {
         if (this.error) throw this.error;
         while (this.queue.length >= 2 && this.queue[1].timestamp <= timeUs) this.queue.shift().close();
         const last = this.queue[this.queue.length - 1];
         if ((last && last.timestamp > timeUs) || this.ended) break;
-        if (this.decoder.decodeQueueSize >= MAX_DECODE_QUEUE) {
-          await this.wait();
-          continue;
-        }
-        await this.feedNext();
+        this.pump();
+        await this.wait();
       }
+      this.pump();
       const frame = this.queue[0];
       if (!frame || frame.timestamp > timeUs + STALE_FRAME_US || timeUs - frame.timestamp > STALE_FRAME_US) return null;
       return frame;
@@ -236,13 +278,27 @@
       const keyInterval = Math.round(fps * 2);
       const options = { ...renderOptions, markMissing: true };
       const startedAt = performance.now();
+      // Milliseconds spent per stage, logged at the end to show where an export is bound.
+      const stats = { decodeWait: 0, render: 0, encodeWait: 0, writeWait: 0 };
+      let writeError = null;
+      const startWrite = () => {
+        if (muxer.draining) return;
+        muxer.drain().catch((err) => {
+          writeError = err;
+        });
+      };
       for (let i = 0; i < total; i++) {
         if (signal.aborted) throw new DOMException(TCV.t('error.cancelled'), 'AbortError');
         if (encoderError) throw encoderError;
+        if (writeError) throw writeError;
         const time = range[0] + i / fps;
         const timeUs = Math.round(time * 1e6);
         const frames = new Map();
+        let mark = performance.now();
         await Promise.all([...sources].map(async ([cam, source]) => frames.set(cam, await source.frameAt(timeUs))));
+        let now = performance.now();
+        stats.decodeWait += now - mark;
+        mark = now;
         TCV.renderer.render(
           ctx, width, height, layout,
           (cam) => {
@@ -257,15 +313,36 @@
         if (quantizer != null) encodeOptions.avc = { quantizer };
         encoder.encode(frame, encodeOptions);
         frame.close();
+        now = performance.now();
+        stats.render += now - mark;
+        mark = now;
         while (encoder.encodeQueueSize > MAX_ENCODE_QUEUE) {
           await withTimeout(new Promise((resolve) => encoder.addEventListener('dequeue', resolve, { once: true })), TCV.t('error.encoderStalled'));
         }
-        await muxer.drain();
+        now = performance.now();
+        stats.encodeWait += now - mark;
+        mark = now;
+        if (muxer.pendingBytes >= WRITE_BATCH_BYTES) startWrite();
+        // Back-pressure only when the disk falls far behind the encoder.
+        while (muxer.pendingBytes >= WRITE_BACKLOG_BYTES && !writeError) {
+          await muxer.drain().catch((err) => {
+            writeError = err;
+          });
+        }
+        stats.writeWait += performance.now() - mark;
         if (onProgress) onProgress(i + 1, total, performance.now() - startedAt);
       }
       await withTimeout(encoder.flush(), TCV.t('error.encoderStalled'));
       if (encoderError) throw encoderError;
-      return await muxer.finish();
+      if (writeError) throw writeError;
+      const result = await muxer.finish();
+      const elapsed = performance.now() - startedAt;
+      const round = (ms) => Math.round(ms);
+      console.info(
+        `[export] ${total} frames in ${round(elapsed)} ms (${((total * 1000) / elapsed).toFixed(1)} fps); ` +
+          `decode wait ${round(stats.decodeWait)} ms, render ${round(stats.render)} ms, encode wait ${round(stats.encodeWait)} ms, write wait ${round(stats.writeWait)} ms`
+      );
+      return result;
     } catch (err) {
       await sink.abort();
       throw err;

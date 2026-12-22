@@ -130,6 +130,8 @@
       this.timescale = timescale;
       this.description = null;
       this.pending = [];
+      this.pendingBytes = 0;
+      this.draining = null;
       this.samples = [];
       this.position = 0;
       this.mdatStart = 0;
@@ -153,14 +155,31 @@
       const data = new Uint8Array(chunk.byteLength);
       chunk.copyTo(data);
       this.pending.push({ data, timestamp: chunk.timestamp, duration: chunk.duration || 0, key: chunk.type === 'key' });
+      this.pendingBytes += data.length;
     }
 
-    async drain() {
+    // Writes pending samples as one batch; concurrent calls share the write in flight,
+    // so the exporter can start a drain without awaiting it.
+    drain() {
+      if (!this.draining) {
+        this.draining = this.writePending().finally(() => {
+          this.draining = null;
+        });
+      }
+      return this.draining;
+    }
+
+    async writePending() {
       while (this.pending.length) {
-        const sample = this.pending.shift();
-        await this.sink.write(sample.data);
-        this.samples.push({ offset: this.position, size: sample.data.length, timestamp: sample.timestamp, duration: sample.duration, key: sample.key });
-        this.position += sample.data.length;
+        const batch = this.pending;
+        this.pending = [];
+        this.pendingBytes = 0;
+        for (const sample of batch) {
+          this.samples.push({ offset: this.position, size: sample.data.length, timestamp: sample.timestamp, duration: sample.duration, key: sample.key });
+          this.position += sample.data.length;
+        }
+        // One large write is much cheaper than one per frame on a FileSystemWritableFileStream.
+        await this.sink.write(batch.length === 1 ? batch[0].data : concat(batch.map((sample) => sample.data)));
       }
     }
 
@@ -225,7 +244,7 @@
     }
 
     async finish() {
-      await this.drain();
+      while (this.pending.length || this.draining) await this.drain();
       const mdatSize = this.position - this.mdatStart;
       await this.sink.write(this.buildMoov());
       await this.sink.patch(this.mdatStart + 8, u64(mdatSize));

@@ -10,6 +10,9 @@
   // Telemetry older than this is treated as missing rather than held.
   const MAX_TELEMETRY_GAP_S = 1.0;
   const TRACK_INTERVAL_S = 0.5;
+  const PARSE_CONCURRENCY = 12;
+  // Segments whose telemetry is read ahead of the one being merged.
+  const TELEMETRY_READ_AHEAD = 2;
 
   let sessionCounter = 0;
 
@@ -105,18 +108,31 @@
     return { sessions, ignored };
   }
 
+  // Runs worker(item) for every item with at most `limit` in flight.
+  async function forEachLimited(items, limit, worker) {
+    let next = 0;
+    const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) await worker(items[next++]);
+    });
+    await Promise.all(lanes);
+  }
+
   async function prepare(session) {
+    // Parse every file of every segment concurrently: each parse is a few small reads,
+    // so latency (USB, network drives) dominates and overlapping them is what helps.
+    const jobs = [];
     for (const segment of session.segments) {
       segment.info = {};
-      await Promise.all(
-        Object.entries(segment.files).map(async ([cam, file]) => {
-          try {
-            segment.info[cam] = await TCV.mp4.parse(file);
-          } catch (err) {
-            session.warnings.push(`${file.name}: ${err.message}`);
-          }
-        })
-      );
+      for (const [cam, file] of Object.entries(segment.files)) jobs.push({ segment, cam, file });
+    }
+    await forEachLimited(jobs, PARSE_CONCURRENCY, async ({ segment, cam, file }) => {
+      try {
+        segment.info[cam] = await TCV.mp4.parse(file);
+      } catch (err) {
+        session.warnings.push(`${file.name}: ${err.message}`);
+      }
+    });
+    for (const segment of session.segments) {
       const reference = segment.info.front || Object.values(segment.info)[0];
       segment.duration = reference ? reference.duration : 0;
     }
@@ -143,38 +159,45 @@
     return lo;
   }
 
-  function buildTelemetry(records) {
-    const times = new Float64Array(records.length);
-    const track = [];
-    let maxSpeed = 0;
-    let lastTrackTime = -Infinity;
-    records.forEach((record, i) => {
-      times[i] = record.t;
-      if (record.speed > maxSpeed) maxSpeed = record.speed;
+  // Appends records in time order; the telemetry object grows in place while segments load,
+  // so each segment costs only its own records instead of rebuilding everything so far.
+  function appendTelemetry(telemetry, found) {
+    for (const record of found) {
+      telemetry.records.push(record);
+      telemetry.times.push(record.t);
+      if (record.speed > telemetry.maxSpeed) telemetry.maxSpeed = record.speed;
       const hasFix = (record.lat !== 0 || record.lon !== 0) && Math.abs(record.lat) <= 90 && Math.abs(record.lon) <= 180;
-      if (hasFix && record.t - lastTrackTime >= TRACK_INTERVAL_S) {
-        track.push({ t: record.t, lat: record.lat, lon: record.lon });
-        lastTrackTime = record.t;
+      if (hasFix && record.t - telemetry.lastTrackTime >= TRACK_INTERVAL_S) {
+        telemetry.track.push({ t: record.t, lat: record.lat, lon: record.lon });
+        telemetry.lastTrackTime = record.t;
       }
-    });
-    return { records, times, track, maxSpeed };
+    }
   }
 
   // Parses SEI from the smallest camera file of each segment (all cameras carry the same metadata).
+  // The next segments are read while the current one is merged, keeping the disk busy.
   async function loadTelemetry(session, onUpdate, isCancelled) {
-    const records = [];
-    for (let s = 0; s < session.segments.length; s++) {
-      const segment = session.segments[s];
+    const telemetry = { records: [], times: [], track: [], maxSpeed: 0, lastTrackTime: -Infinity };
+    const segments = session.segments;
+    const reads = new Array(segments.length);
+    const startRead = (s) => {
+      if (s >= segments.length || reads[s]) return;
+      const segment = segments[s];
       const cams = Object.keys(segment.info).sort((a, b) => segment.files[a].size - segment.files[b].size);
-      if (!cams.length) continue;
-      const found = await TCV.sei.extract(segment.files[cams[0]], segment.info[cams[0]]);
+      reads[s] = cams.length ? TCV.sei.extract(segment.files[cams[0]], segment.info[cams[0]]) : Promise.resolve(null);
+      // A cancelled load leaves read-ahead promises unobserved; their errors must not warn.
+      reads[s].catch(() => {});
+    };
+    for (let s = 0; s < segments.length; s++) {
+      for (let k = s; k <= s + TELEMETRY_READ_AHEAD; k++) startRead(k);
+      const found = await reads[s];
+      reads[s] = null;
       if (isCancelled()) return;
-      for (const record of found) {
-        record.t += segment.offset;
-        records.push(record);
-      }
-      session.telemetry = buildTelemetry(records);
-      onUpdate(s + 1, session.segments.length);
+      if (!found) continue;
+      for (const record of found) record.t += segments[s].offset;
+      appendTelemetry(telemetry, found);
+      session.telemetry = telemetry;
+      onUpdate(s + 1, segments.length);
     }
   }
 
